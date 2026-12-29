@@ -11,7 +11,8 @@ import sys
 from contextlib import closing
 from pathlib import Path
 
-from pages import parse, require, table, text
+from feedback import check_filled, compare_rows, compare_sets, require, show
+from pages import parse, table, text
 
 ROOT = Path(__file__).resolve().parents[1]
 SEED_DIR = ROOT / "exercises/week13/seeds"
@@ -49,7 +50,9 @@ def media_rules(css, width):
 
 def check_css(day, css, tier):
     css = re.sub(r"/\*.*?\*/", "", css.lower(), flags=re.S)
-    require(css.count("{") == css.count("}"), "Check CSS braces")
+    require(css.count("{") == css.count("}"),
+            f"style.css: check CSS braces. There are {css.count('{')} '{{' and "
+            f"{css.count('}')} '}}' characters.")
     base = css
     for _, _, start, end in reversed(media_spans(css)):
         base = base[:start] + base[end:]
@@ -63,8 +66,13 @@ def check_css(day, css, tier):
                 if sep:
                     values[key.strip()] = compact(value)
         for key, expected in props.items():
-            require(values.get(key) and (not expected or values[key] == expected),
-                    f"style.css: check {selector} / {key}")
+            actual = values.get(key)
+            if not actual:
+                wanted = expected or "a value"
+                raise ValueError(f"style.css: add {key}: {wanted} inside the {selector} rule.")
+            if expected and actual != expected:
+                raise ValueError(f"style.css: {selector} {key} must be {show(expected)}; "
+                                 f"found {show(actual)}.")
 
     if day == "monday":
         rule(".borrowed", {"color": None})
@@ -74,32 +82,48 @@ def check_css(day, css, tier):
         rule(".cards", {"display": "flex", "flex-wrap": "wrap", "gap": None})
     if day in ("thursday", "friday"):
         narrow = media_rules(css, 600)
-        require(narrow, "Use @media (max-width: 600px)")
+        require(narrow, "style.css: add an @media (max-width: 600px) block with "
+                        ".cards { flex-direction: column; }")
         rule(".cards", {"flex-direction": "column"}, narrow)
     if day == "thursday" and tier == "c":
         small = media_rules(css, 360)
-        require(small, "Use @media (max-width: 360px)")
+        require(small, "style.css: add an @media (max-width: 360px) block with "
+                       ".card { padding: 8px; } for your tier")
         rule(".card", {"padding": "8px"}, small)
 
 
 def check_page(day, doc, db, tier):
-    require(any(e.get("href") in ("style.css", "./style.css") and
-                "stylesheet" in e.get("rel", "").lower().split() for e in doc.iter("link")),
-            "Link style.css")
+    if not any(e.get("href") in ("style.css", "./style.css") and
+               "stylesheet" in e.get("rel", "").lower().split() for e in doc.iter("link")):
+        found = [(e.get("rel"), e.get("href")) for e in doc.iter("link")]
+        raise ValueError("Missing stylesheet link: add <link rel=\"stylesheet\" "
+                         f"href=\"style.css\"> in <head>; found {show(found) if found else 'no <link>'}.")
     if day == "monday":
         books = list(db.execute("SELECT title, year, borrowed FROM book WHERE year < 2010 ORDER BY year"))
         rows = table(doc, [[t, str(y)] for t, y, _ in books])
         for row, (title, _, borrowed) in zip(rows, books):
-            require(("borrowed" in row.get("class", "").split()) == bool(borrowed),
-                    f"Check borrowed row for {title}")
+            has_class = "borrowed" in row.get("class", "").split()
+            if has_class != bool(borrowed):
+                expected = 'class="borrowed"' if borrowed else "no borrowed class"
+                raise ValueError(f"Row for {show(title)} must have {expected} because the seed "
+                                 f"has borrowed={int(bool(borrowed))}.")
         return
 
     cards = [e for e in doc.iter("article") if "card" in e.get("class", "").split()]
+    if not cards:
+        raise ValueError("No <article class=\"card\"> elements found. Build one card per row "
+                         "from your query using <article class=\"card\">.")
     if day != "tuesday":
         groups = [[c for c in parent if c in cards] for parent in doc.iter()
                   if "cards" in parent.get("class", "").split()]
         expected_groups = [cards[:3], cards[3:]] if day == "wednesday" else [cards]
-        require(groups == expected_groups, "Check .cards groups and direct children")
+        if groups != expected_groups:
+            expected_sizes = [len(group) for group in expected_groups]
+            found_sizes = [len(group) for group in groups]
+            raise ValueError("<div class=\"cards\"> must contain the cards as direct children: "
+                             f"expected {len(expected_groups)} group(s) of {expected_sizes} cards; "
+                             f"found {len(groups)} group(s) of {found_sizes} "
+                             f"({len(cards)} cards total).")
     actual = [[text(child) for child in card if child.tag in ("h3", "p")] for card in cards]
     if day in ("tuesday", "wednesday"):
         rows = db.execute("""SELECT b.title, a.name, c.name FROM book b
@@ -119,17 +143,27 @@ def check_page(day, doc, db, tier):
         rows = db.execute("""SELECT a.name, COUNT(*), SUM(b.pages), CAST(AVG(b.pages) AS INTEGER)
             FROM book b JOIN author a ON b.author_id=a.id GROUP BY a.id ORDER BY a.name""")
         expected = [[a, f"Ном: {n}", f"Нийт хуудас: {s}", f"Дундаж: {avg}"] for a, n, s, avg in rows]
-    require(actual == expected, "Compare card headings, values and order with the query result")
+    if actual != expected:
+        detail = compare_rows(actual, expected, "Card")
+        raise ValueError("Card <h3> and <p> text must match the query result in order. " + detail)
     if day == "tuesday" and tier == "c":
         section = next((e for e in doc.iter("section") if e.get("id") == "no-borrowed"), None)
-        require(section is not None, "Add section id=no-borrowed")
+        require(section is not None,
+                "Add <section id=\"no-borrowed\"> for the authors with no borrowed books.")
         listing = next((e for e in section.iter("ul")), None)
-        require(listing is not None, "Add a ul inside no-borrowed")
+        require(listing is not None,
+                "Add a <ul> with one <li> per author inside <section id=\"no-borrowed\">.")
         found = [text(li) for li in listing if li.tag == "li"]
         expected_names = [name for (name,) in db.execute("""SELECT a.name FROM author a
             LEFT JOIN book b ON b.author_id=a.id AND b.borrowed
             GROUP BY a.id HAVING COUNT(b.id)=0 ORDER BY a.name""")]
-        require(found == expected_names, "Compare no-borrowed authors with the LEFT JOIN result")
+        if found != expected_names:
+            detail = compare_sets(found, expected_names, "no-borrowed authors")
+            if detail is None:
+                detail = (f"no-borrowed authors: expected {len(expected_names)} items, "
+                          f"found {len(found)}.")
+            raise ValueError(f"<section id=\"no-borrowed\"> list does not match the LEFT JOIN "
+                             f"result: {detail}")
 
 
 def check_extra(day, files, tier, sql):
@@ -137,32 +171,49 @@ def check_extra(day, files, tier, sql):
         return
     if day == "monday":
         require(re.search(r"check\s*\(\s*year\s+between\s+1900\s+and\s+2026\s*\)", sql),
-                "library-4.sql: add CHECK (year BETWEEN 1900 AND 2026)")
+                "library-4.sql: add CHECK (year BETWEEN 1900 AND 2026) to the year column.")
     elif day == "wednesday":
-        require(re.search(r"\bavg\b", sql), "aggregates.sql: check avg")
+        require(re.search(r"\bavg\b", sql),
+                "aggregates.sql: include an AVG(...) calculation in the query.")
     elif day == "friday":
         require(re.search(r"\bbegin\b", sql) and re.search(r"\brollback\b", sql),
-                "mismatch.sql: add a BEGIN / ROLLBACK transaction test")
+                "mismatch.sql: add a BEGIN ... ROLLBACK transaction test.")
 
 
 def validate(day, files, author):
-    require(author in ROSTER, f"Unknown student login: {author}")
+    require(author in ROSTER,
+            f"Unknown student login {show(author)}. Known logins in tools/students.json: "
+            + ", ".join(sorted(ROSTER)) + ".")
     tier = ROSTER[author]["tier"]
     seed_path = ROOT / ROSTER[author]["seed"]
     sql_file, html_file, *keywords = TASKS[day]
     for name in FILES[day]:
-        require(files[name].strip() and "TODO" not in files[name], f"Finish {name} and remove TODO")
+        check_filled(name, files[name])
     sql = compact(re.sub(r"--[^\n]*|/\*.*?\*/", "", files[sql_file], flags=re.S))
     for keyword in keywords:
-        require(re.search(r"\b" + keyword + r"\b", sql), f"{sql_file}: check {keyword}")
-    check_extra(day, files, tier, sql)
-    check_css(day, files["style.css"], tier)
+        if not re.search(r"\b" + keyword + r"\b", sql):
+            error = ValueError(f"{sql_file}: query must contain {keyword.upper()}.")
+            error.file = sql_file
+            raise error
+    try:
+        check_extra(day, files, tier, sql)
+    except ValueError as error:
+        error.file = sql_file
+        raise
+    try:
+        check_css(day, files["style.css"], tier)
+    except ValueError as error:
+        error.file = "style.css"
+        raise
     with closing(sqlite3.connect(":memory:")) as db:
         db.executescript(seed_path.read_text(encoding="utf8").replace("SERIAL", "INTEGER"))
         try:
             check_page(day, parse(files[html_file]), db, tier)
         except ValueError as error:
-            raise ValueError(f"{html_file}: {error}") from error
+            wrapped = ValueError(f"{html_file}: {error}")
+            wrapped.file = html_file
+            wrapped.line = getattr(error, "line", None)
+            raise wrapped from error
     print("HTML, CSS and SQL keyword checks passed. Teacher reviews SQL results and layout.")
 
 
@@ -174,5 +225,8 @@ if __name__ == "__main__":
     parts = folder.as_posix().split("/")
     if day not in FILES or len(parts) != 4 or parts[0] != "students" or parts[2] != "week13":
         sys.exit("Usage: python3 tools/week13.py <day> students/<login>/week13/<day>")
-    validate(day, {name: (folder / name).read_text(encoding="utf8") for name in FILES[day]},
-             parts[1])
+    try:
+        validate(day, {name: (folder / name).read_text(encoding="utf8") for name in FILES[day]},
+                 parts[1])
+    except ValueError as error:
+        sys.exit(str(error))
