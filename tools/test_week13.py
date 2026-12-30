@@ -300,6 +300,19 @@ class Submissions(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate("wednesday", submission(login, "wednesday"), "unknown-login")
 
+    def test_error_messages_name_expected_and_found(self):
+        with self.assertRaises(ValueError) as caught:
+            check_css("wednesday", CSS.replace("wrap: wrap", "wrap: nowrap"), "a")
+        self.assertIn(".cards flex-wrap must be wrap; found nowrap.", str(caught.exception))
+        login = "kingismuc"
+        files = submission(login, "tuesday")
+        files["cards.html"] = files["cards.html"].replace("<h3>", "<h3>X", 1)
+        with self.assertRaises(ValueError) as caught:
+            validate("tuesday", files, login)
+        message = str(caught.exception)
+        self.assertIn("Card 1: expected", message)
+        self.assertIn("found", message)
+
     def test_css_media_order(self):
         check_css("thursday", CSS + NARROW, "a")
         check_css("thursday", CSS + SMALL + NARROW, "c")

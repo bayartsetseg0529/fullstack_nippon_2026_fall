@@ -4,6 +4,8 @@ from pathlib import Path
 import sqlite3
 import sys
 
+from feedback import check_filled, compare_rows, compare_sets, show
+
 FILES = ("queries.sql", "catalog.html", "README.md")
 SEED = Path(__file__).resolve().parents[1] / "exercises/week12/tuesday/library.sql"
 
@@ -12,11 +14,13 @@ class Catalog(HTMLParser):
     def __init__(self):
         super().__init__()
         self.stack = []
+        self.opened = []
         self.names, self.headers, self.rows = [], [], []
 
     def handle_starttag(self, tag, attrs):
         if tag in ("ul", "li", "table", "thead", "tbody", "tr", "th", "td"):
             self.stack.append(tag)
+            self.opened.append(self.getpos())
             if tag in ("li", "th", "td"):
                 self.value = ""
             if self.stack == ["table", "tbody", "tr"]:
@@ -29,8 +33,15 @@ class Catalog(HTMLParser):
     def handle_endtag(self, tag):
         if tag not in ("ul", "li", "table", "thead", "tbody", "tr", "th", "td"):
             return
+        line, column = self.getpos()
         if not self.stack or self.stack[-1] != tag:
-            raise ValueError("Check the closing tag for " + tag)
+            if self.stack:
+                opened_line = self.opened[-1][0]
+                detail = f"it does not close <{self.stack[-1]}> opened at line {opened_line}"
+            else:
+                detail = "there is no matching opening tag"
+            raise ValueError(f"line {line}, column {column + 1}: closing tag </{tag}> is out of "
+                             f"order; {detail}. Check the tags on this line.")
         if self.stack == ["ul", "li"]:
             self.names.append(self.value.strip())
         elif self.stack == ["table", "thead", "tr", "th"]:
@@ -38,9 +49,13 @@ class Catalog(HTMLParser):
         elif self.stack == ["table", "tbody", "tr", "td"]:
             self.rows[-1].append(self.value.strip())
         self.stack.pop()
+        self.opened.pop()
 
 
 def validate(files):
+    check_filled("README.md", files["README.md"])
+    if not files["queries.sql"].strip():
+        raise ValueError("queries.sql is empty. Write one SELECT of title and year from book.")
     db = sqlite3.connect(":memory:")
     db.executescript(SEED.read_text(encoding="utf8").replace("SERIAL", "INTEGER"))
     names = sorted(row[0] for row in db.execute("SELECT name FROM author"))
@@ -54,23 +69,45 @@ def validate(files):
     try:
         rows = db.execute(files["queries.sql"]).fetchmany(len(expected) + 1)
     except sqlite3.Error as error:
-        raise ValueError("Use one simple SELECT of title and year from book.") from error
+        raise ValueError("Use one simple SELECT of title and year from book. "
+                         f"SQLite reported: {error}") from error
     finally:
         db.close()
     if rows != expected:
-        raise ValueError("Check the year boundary, NULL handling and ascending order.")
+        detail = compare_rows(rows, expected, "queries.sql row")
+        ordered = sorted(rows, key=lambda row: row[1] if len(row) > 1 else "")
+        if rows != ordered and ordered == expected:
+            detail = "Rows are not in ascending year order. " + detail
+        raise ValueError(detail)
     page = Catalog()
-    page.feed(files["catalog.html"])
-    page.close()
-    if page.stack or sorted(page.names) != names:
-        raise ValueError("Check HTML closing tags and the four author list items.")
-    if page.headers != ["Нэр", "Он"] or page.rows != [[t, str(y)] for t, y in expected]:
-        raise ValueError("Check table headings and compare each tbody row with SQL.")
-    if not files["README.md"].strip() or "TODO" in files["README.md"]:
-        raise ValueError("Finish your README observations and remove TODO.")
+    try:
+        page.feed(files["catalog.html"])
+        page.close()
+    except ValueError as error:
+        raise ValueError(f"catalog.html {error}") from error
+    if page.stack:
+        tag = page.stack[-1]
+        line = page.opened[-1][0]
+        raise ValueError(f"catalog.html line {line}: opening tag <{tag}> is never closed. "
+                         f"Add </{tag}>.")
+    if sorted(page.names) != names:
+        detail = compare_sets(page.names, names, "Author list <li>")
+        if detail is None:
+            detail = (f"Author list: expected {len(names)} items, "
+                      f"found {len(page.names)}.")
+        raise ValueError(f"catalog.html {detail}")
+    if page.headers != ["Нэр", "Он"]:
+        raise ValueError("catalog.html table headings must be <th>Нэр</th><th>Он</th>; "
+                         f"found {show(page.headers)}.")
+    if page.rows != [[t, str(y)] for t, y in expected]:
+        detail = compare_rows(page.rows, [[t, str(y)] for t, y in expected], "tbody row")
+        raise ValueError("catalog.html table body does not match queries.sql results. " + detail)
     print("W12D02 checks passed")
 
 
 if __name__ == "__main__":
     folder = Path(sys.argv[1])
-    validate({name: (folder / name).read_text(encoding="utf8") for name in FILES})
+    try:
+        validate({name: (folder / name).read_text(encoding="utf8") for name in FILES})
+    except ValueError as error:
+        sys.exit(str(error))
