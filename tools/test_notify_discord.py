@@ -329,6 +329,28 @@ class Run(unittest.TestCase):
                          {"content": "hello",
                           "allowed_mentions": {"parse": [], "users": [DISCORD_ID]}})
 
+    def test_post_names_a_client_user_agent(self):
+        # Discord's Cloudflare returns HTTP 403 error 1010 for Python-urllib's
+        # default User-Agent, so the post request must send our own.
+        captured = {}
+
+        class Response(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        def fake_urlopen(request, timeout=None):
+            captured.update({k.lower(): v for k, v in request.header_items()})
+            return Response(b"")
+
+        with mock.patch.object(notify.urllib.request, "urlopen", side_effect=fake_urlopen):
+            notify.post("https://discord.example/hook", "hello", [])
+        self.assertEqual(captured.get("user-agent"), notify.USER_AGENT)
+        self.assertNotIn("python-urllib", captured.get("user-agent", "").lower())
+        self.assertEqual(captured.get("content-type"), "application/json")
+
 
 if __name__ == "__main__":
     unittest.main()

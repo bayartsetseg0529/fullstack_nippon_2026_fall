@@ -33,6 +33,10 @@ DAYS = {
     "friday": "Баасан",
 }
 LIMIT = 2000
+# Discord rejects Python's default "Python-urllib/3.x" User-Agent at its
+# Cloudflare layer with HTTP 403 error code 1010, so name this client instead.
+USER_AGENT = ("iCode-Course-Notifier/1.0 "
+              "(+https://github.com/iCode-Academy/fullstack_nippon_2026_fall)")
 FALLBACK = ("Шалгалт амжилтгүй болсон. Дэлгэрэнгүйг PR дээрх "
             "«Course exercises» шалгалтаас үзнэ үү.")
 ANSI = re.compile(r"(?:\x1b|\^\[)\[[0-9;]*[A-Za-z]")
@@ -284,7 +288,7 @@ def post(webhook_url, content, mentions):
     request = urllib.request.Request(
         webhook_url,
         data=json.dumps(payload).encode("utf8"),
-        headers={"Content-Type": "application/json"},
+        headers={"Content-Type": "application/json", "User-Agent": USER_AGENT},
         method="POST",
     )
     try:
