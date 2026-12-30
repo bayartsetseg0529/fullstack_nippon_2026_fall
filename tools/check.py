@@ -5,6 +5,8 @@ import sys
 
 WEEKS = ("week12", "week13")
 DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday")
+# Extra single submissions that are not weekdays (week13/dvdrental is one PR).
+EXTRA = (("week13", "dvdrental"),)
 STATUS = {"A": "added", "M": "modified", "D": "deleted", "T": "type changed"}
 
 
@@ -97,7 +99,8 @@ def check():
         if not path.startswith(prefix):
             continue
         parts = path[len(prefix):].split("/")
-        if len(parts) >= 3 and parts[0] in WEEKS and parts[1] in DAYS:
+        if len(parts) >= 3 and ((parts[0] in WEEKS and parts[1] in DAYS)
+                                or (parts[0], parts[1]) in EXTRA):
             day_paths.setdefault((parts[0], parts[1]), []).append(path)
         else:
             malformed.append(path)
@@ -113,8 +116,9 @@ def check():
                 lines.extend("  " + line for line in listing)
             lines.append("Each day goes in its own PR from a new branch off main.")
         if malformed:
-            lines.append(f"These changed paths are not in {prefix}week12/<day>/ or "
-                         f"{prefix}week13/<day>/ (day names: {', '.join(DAYS)}):")
+            lines.append(f"These changed paths are not in {prefix}week12/<day>/, "
+                         f"{prefix}week13/<day>/ or {prefix}week13/dvdrental/ "
+                         f"(day names: {', '.join(DAYS)}):")
             lines.append(describe(changes, sorted(malformed)))
         if outside:
             lines.append("These changed files are outside " + prefix + ":")
@@ -125,7 +129,12 @@ def check():
         fail("\n".join(lines))
 
     week, day = next(iter(day_paths))
-    if week == "week13":
+    if (week, day) == ("week13", "dvdrental"):
+        import dvdrental
+        FILES = dvdrental.FILES
+        def validate(files):
+            dvdrental.validate(files)
+    elif week == "week13":
         import week13
         FILES = week13.FILES[day]
         def validate(files):

@@ -1,4 +1,5 @@
 import io
+import json
 import os
 import subprocess
 import sys
@@ -10,6 +11,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check
+import dvdrental
 
 WEDNESDAY = ("catalog.html", "book-5.html", "return-book.sql", "README.md")
 
@@ -141,6 +143,43 @@ class CheckMessages(unittest.TestCase):
         self.assertIn("Missing files", message)
         self.assertIn("students/bob/week12/wednesday/", message)
         self.assertNotIn("khangaikhuu", message)
+
+    def dvd_files(self, folder="students/alice/week13/dvdrental"):
+        files = {f"{folder}/{name}.sql": "-- answer\n" for name in ("level-1", "level-2",
+                                                                    "level-3", "level-4", "level-5")}
+        files[f"{folder}/results.json"] = json.dumps(dvdrental.EXPECTED)
+        return files
+
+    def test_week13_dvdrental_submission_passes(self):
+        repo = self.make_repo()
+        target = self.commit_pr(repo, self.dvd_files())
+        output = self.run_check(repo, target)
+        self.assertIn("W13DVD: five SQL files and ordered results verified", output)
+
+    def test_week13_dvdrental_wrong_result_is_annotated(self):
+        repo = self.make_repo()
+        files = self.dvd_files()
+        files["students/alice/week13/dvdrental/results.json"] = json.dumps({})
+        target = self.commit_pr(repo, files)
+        message, output = self.failing(repo, target)
+        self.assertIn("include exactly level-1 through level-5", message)
+        self.assertIn("::error title=Exercise tests,file=students/alice/week13/dvdrental/"
+                      "results.json::", output)
+
+    def test_week13_dvdrental_needs_exact_files(self):
+        repo = self.make_repo()
+        files = self.dvd_files()
+        del files["students/alice/week13/dvdrental/level-5.sql"]
+        target = self.commit_pr(repo, files)
+        message, _ = self.failing(repo, target)
+        self.assertIn("Missing files", message)
+        self.assertIn("students/alice/week13/dvdrental/level-5.sql", message)
+
+    def test_dvdrental_is_only_a_week13_submission(self):
+        repo = self.make_repo()
+        target = self.commit_pr(repo, self.dvd_files("students/alice/week12/dvdrental"))
+        message, _ = self.failing(repo, target)
+        self.assertIn("students/alice/week13/dvdrental/", message)
 
 
 if __name__ == "__main__":

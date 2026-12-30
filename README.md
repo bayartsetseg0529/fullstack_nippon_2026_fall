@@ -17,6 +17,7 @@
 - [W13D03 · Лхагва — GROUP BY ба Flexbox](exercises/week13/wednesday/README.md)
 - [W13D04 · Пүрэв — Тайлан ба дэлгэцийн өргөн](exercises/week13/thursday/README.md)
 - [W13D05 · Баасан — Java загвар, схем ба тайлангийн шалгалт](exercises/week13/friday/README.md)
+- [W13DVD · DVD Rental — заавал хийх таван түвшин](exercises/week13/dvdrental/README.md)
 
 ## Даалгавар илгээх
 
