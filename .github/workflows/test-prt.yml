@@ -2,7 +2,7 @@ name: test prt
 
 on:
   pull_request_target:
-    types: [closed]
+    types: [opened, closed]
 
 jobs:
   hi:
